@@ -107,6 +107,19 @@ def ratio_to_semitones(ratio: Fraction) -> float:
     return float(12.0 * log2(ratio))
 
 
+def _simple_ratio(ratio: float, max_cents: float = 0.5) -> Fraction:
+    """
+    Find the simplest fraction within `max_cents` of a pitch shift ratio.
+
+    `Resample` builds a filter whose size grows with the numerator times the
+    denominator, so small numbers keep it fast and light on memory.
+    """
+    for denominator in count(1):
+        fraction = Fraction(round(ratio * denominator), denominator)
+        if fraction and abs(1200 * log2(fraction / ratio)) <= max_cents:
+            return fraction
+
+
 def pitch_shift(
     input: torch.Tensor,
     shift: Union[float, Fraction],
@@ -151,9 +164,12 @@ def pitch_shift(
         window = torch.ones(n_fft)
     window = window.to(input.device)
     batch_size, channels, samples = input.shape
-    if not isinstance(shift, Fraction):
-        shift = 2.0 ** (float(shift) / bins_per_octave)
-    resampler = T.Resample(sample_rate, int(sample_rate / shift)).to(input.device)
+    if isinstance(shift, Fraction):
+        resampler = T.Resample(sample_rate, int(sample_rate / shift))
+    else:
+        shift = _simple_ratio(2.0 ** (float(shift) / bins_per_octave))
+        resampler = T.Resample(shift.numerator, shift.denominator)
+    resampler = resampler.to(input.device)
     output = input
     output = output.reshape(batch_size * channels, samples)
     v011 = version.parse(torchaudio.__version__) >= version.parse("0.11.0")
